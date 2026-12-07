@@ -1,0 +1,41 @@
+variant: fcos
+version: 1.5.0
+passwd:
+  users:
+    - name: root
+      ### Generate password -> openssl passwd -6 -salt "test"
+      password_hash: $6$test$rqVNhXeFVHA3yzsfap9jTZMTkLuPQpsQMF2HWUfpcXYKyP9IPgte4frtqcgvNChjljNZVI1ygiG/q8xGUKJWp0
+    - name: swarm
+      system: true
+      shell: /bin/bash
+      password_hash: $6$test$rqVNhXeFVHA3yzsfap9jTZMTkLuPQpsQMF2HWUfpcXYKyP9IPgte4frtqcgvNChjljNZVI1ygiG/q8xGUKJWp0
+systemd:
+  units:
+    - name: systemd-sysupdate.timer
+      enabled: true
+storage:
+  links:
+  files:
+    - path: /etc/profile.d/opt-path.sh
+      contents:
+        inline: |
+          export PATH=$PATH:/opt/bin
+      mode: 0644
+    ### Initial Node IP
+    - path: /etc/hostname
+      overwrite: true
+      mode: 0644
+      contents:
+        inline: |-
+          ###HOSTNAME###
+    ### The default interface naming is eth0
+    - path: /etc/systemd/network/00-eth0.network
+      contents:
+        inline: |
+          [Match]
+          Name=eth0
+
+          [Network]
+          Address=###IP_ADDRESS###/###CIDR###
+          Gateway=###IP_GATEWAY###
+          DNS=###IP_GATEWAY###

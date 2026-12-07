@@ -1,0 +1,23 @@
+variant: flatcar
+version: 1.1.0
+systemd:
+  units:
+    - name: docker-swarm-join.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Join Docker Swarm
+        After=docker.service network-online.target
+        Requires=docker.service
+        Wants=network-online.target
+        ConditionPathExists=!/var/lib/docker/swarm/state.json
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        Restart=on-failure
+        RestartSec=10
+        ExecStart=/bin/bash -c 'TOKEN=$(ssh -o StrictHostKeyChecking=no -i /root/.ssh/id_rsa root@###MANAGERIP### "cat /run/swarm-tokens/worker") && /usr/bin/docker swarm join --token "$TOKEN" ###MANAGERIP###:2377'
+
+        [Install]
+        WantedBy=multi-user.target

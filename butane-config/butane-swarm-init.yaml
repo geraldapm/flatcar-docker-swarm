@@ -1,0 +1,22 @@
+variant: flatcar
+version: 1.1.0
+systemd:
+  units:
+    - name: docker-swarm-init.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Initialize Docker Swarm
+        After=docker.service network-online.target
+        Requires=docker.service
+        Wants=network-online.target
+        ConditionPathExists=!/var/lib/docker/swarm/state.json
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/usr/bin/docker swarm init --advertise-addr ###IP_ADDRESS###
+        ExecStartPost=/bin/bash -c 'mkdir -p /run/swarm-tokens && /usr/bin/docker swarm join-token -q worker > /run/swarm-tokens/worker && /usr/bin/docker swarm join-token -q manager > /run/swarm-tokens/manager && chown -R swarm:swarm /run/swarm-tokens && chmod 700 /run/swarm-tokens && chmod 600 /run/swarm-tokens/*'
+
+        [Install]
+        WantedBy=multi-user.target
