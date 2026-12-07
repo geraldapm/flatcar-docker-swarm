@@ -8,20 +8,22 @@ This project provides shell scripts and Butane configuration templates to genera
 
 - **3 Manager nodes** (`gpmswarmmanager1`–`gpmswarmmanager3`) for Raft consensus and High Availability
 - **2 Worker nodes** (`gpmswarmworker1`–`gpmswarmworker2`) for running application workloads
+- **High-Availability Virtual IP (VIP) with Keepalived** installed as a Flatcar system extension (`sysext`) on all manager nodes using VRRP, providing a resilient Floating IP (`192.168.104.99` by default) for cluster access and node joins
 - **Zero-touch Swarm bootstrap** via systemd units:
-  - The primary manager initializes Docker Swarm on first boot and exports join tokens.
-  - Secondary managers and workers automatically retrieve their respective join tokens over SSH and join the cluster.
-- **Declarative OS configuration** using Butane/Ignition (static networking with `systemd-networkd`, hostnames, user accounts, SSH keys, and automatic OS updates via `systemd-sysupdate.timer`).
+  - The primary manager holds the VIP (VRRP priority `200`), initializes Docker Swarm on first boot, and exports join tokens.
+  - Secondary managers (VRRP priority `100`) and workers automatically retrieve their respective join tokens over SSH via the Floating IP and join the cluster.
+- **Declarative OS configuration** using Butane/Ignition (static networking with `systemd-networkd`, hostnames, user accounts, SSH keys, and automatic OS & Keepalived sysext updates via `systemd-sysupdate.timer`).
 
 ## Project Structure
 
 ```text
 .
 ├── butane-config/
-│   ├── butane-common.yaml              # Common OS config (users, hostname, static eth0 network, sysupdate)
+│   ├── butane-common.yaml              # Common OS config (users, hostname, static network, sysupdate)
+│   ├── butane-keepalived.yaml          # Keepalived sysext, VRRP config, and sysupdate drop-in (managers)
 │   ├── butane-swarm-init.yaml          # Systemd unit to initialize Swarm on the first manager
-│   ├── butane-swarm-join-manager.yaml  # Systemd unit for secondary managers to join the Swarm
-│   └── butane-swarm-join-worker.yaml   # Systemd unit for workers to join the Swarm
+│   ├── butane-swarm-join-manager.yaml  # Systemd unit for secondary managers to join via Floating IP
+│   └── butane-swarm-join-worker.yaml   # Systemd unit for workers to join via Floating IP
 ├── scripts/
 │   ├── ssh-generator.sh                # Generates Butane config to inject ~/.ssh/id_rsa(.pub) for root
 │   └── hosts-generator.sh              # Generates Butane /etc/hosts snippet from hostlist.sh
@@ -49,7 +51,7 @@ This project provides shell scripts and Butane configuration templates to genera
   ```
 
 - **Allocatable static IP addresses** on your KVM bridge subnet for each VM.
-- **Internet connection** to download the Flatcar Container Linux QEMU UEFI image.
+- **Internet connection** on the host (to download the Flatcar QEMU UEFI image) and outbound internet access from the VMs on first boot (so Ignition can fetch the Keepalived sysext image and `systemd-sysupdate` configs from `extensions.flatcar.org`).
 
 ## Default Cluster Topology & VM Specs
 
@@ -57,37 +59,41 @@ Default settings are defined in [`hostlist.sh`](./hostlist.sh) and [`start-vm.sh
 
 - **Subnet:** `192.168.104.0/24`
 - **Gateway / DNS:** `192.168.104.1`
-- **Floating IP (defined in `hostlist.sh`):** `192.168.104.99`
+- **Floating IP (Keepalived VIP):** `192.168.104.99` (VRRP `virtual_router_id 51` on `eth0`)
 - **Bridge Interface:** `virbr4`
+- **Guest Network Interface:** `eth0` (configured via `INTERFACE_NAME` in `generate-ignition.sh`)
 - **VM Spec per Node:** 2 vCPU, 4096 MB RAM, 20 GB QCOW2 disk (thin-provisioned from the Flatcar template image)
 
-| Hostname | IP Address | Role | Bootstrap Unit |
-| :--- | :--- | :--- | :--- |
-| `gpmswarmmanager1` | `192.168.104.101` | Primary Manager | `docker-swarm-init.service` |
-| `gpmswarmmanager2` | `192.168.104.102` | Manager | `docker-swarm-join-manager.service` |
-| `gpmswarmmanager3` | `192.168.104.103` | Manager | `docker-swarm-join-manager.service` |
-| `gpmswarmworker1` | `192.168.104.104` | Worker | `docker-swarm-join.service` |
-| `gpmswarmworker2` | `192.168.104.105` | Worker | `docker-swarm-join.service` |
+| Hostname | IP Address | Role | Keepalived Priority | Bootstrap Unit |
+| :--- | :--- | :--- | :--- | :--- |
+| `gpmswarmmanager1` | `192.168.104.101` | Primary Manager | `200` | `docker-swarm-init.service` |
+| `gpmswarmmanager2` | `192.168.104.102` | Manager | `100` | `docker-swarm-join-manager.service` |
+| `gpmswarmmanager3` | `192.168.104.103` | Manager | `100` | `docker-swarm-join-manager.service` |
+| `gpmswarmworker1` | `192.168.104.104` | Worker | — | `docker-swarm-join.service` |
+| `gpmswarmworker2` | `192.168.104.105` | Worker | — | `docker-swarm-join.service` |
 
 > **Note on node role detection:** `generate-ignition.sh` assigns roles based on hostname and IP:
-> - The node with IP `<subnet-prefix>.101` initializes the Swarm (`butane-swarm-init.yaml`).
-> - Other hostnames containing `manager` join as Swarm managers (`butane-swarm-join-manager.yaml`).
-> - All other hostnames join as Swarm workers (`butane-swarm-join-worker.yaml`).
+> - The node with IP `<subnet-prefix>.101` initializes the Swarm (`butane-swarm-init.yaml`) and runs Keepalived with VRRP priority `200`.
+> - Other hostnames containing `manager` join as Swarm managers (`butane-swarm-join-manager.yaml`) and run Keepalived with VRRP priority `100`.
+> - All other hostnames join as Swarm workers (`butane-swarm-join-worker.yaml`) without Keepalived.
 
 ## How It Works
 
-1. **Ignition Generation (`generate-ignition.sh`):** Merges `butane-config/butane-common.yaml`, the generated SSH config (`butane-autogen/butane-ssh.yaml`), and the role-specific Swarm Butane template into an Ignition file at `ignition/<vm>.ign`.
+1. **Ignition Generation (`generate-ignition.sh`):** Merges `butane-config/butane-common.yaml`, the generated SSH config (`butane-autogen/butane-ssh.yaml`), `butane-config/butane-keepalived.yaml` (manager nodes only), and the role-specific Swarm Butane template into an Ignition file at `ignition/<vm>.ign`.
 2. **VM Provisioning (`start-vm.sh --provision`):** Creates a 20 GB copy-on-write QCOW2 overlay disk for each VM backed by `images/flatcar_production_qemu_uefi_image.img` and boots it with `virt-install`, passing the Ignition file via QEMU `fw_cfg` (`opt/com.coreos/config`). A 10-second delay is inserted between VM launches so the primary manager boots first.
-3. **Swarm Bootstrap:**
+3. **Keepalived VIP Setup (Managers):** Each manager downloads the Flatcar Keepalived sysext (`keepalived-v2.3.1-x86-64.raw`) from `extensions.flatcar.org`, symlinks it to `/etc/extensions/keepalived.raw`, configures `/etc/keepalived/keepalived.conf` for VRRP instance `VI_1` with `IP_FLOATING`, and registers a `systemd-sysupdate.service` drop-in to keep the Keepalived extension updated automatically. Because `gpmswarmmanager1` has the highest priority (`200`), it claims the Floating IP on boot and fails over to another manager (`100`) if unavailable.
+4. **Swarm Bootstrap:**
    - `gpmswarmmanager1` runs `docker-swarm-init.service`, initializes the Swarm, and writes the manager and worker join tokens to `/run/swarm-tokens/`.
-   - Secondary managers and workers run their join services, fetch the appropriate token from `gpmswarmmanager1` via SSH, and join on port `2377` (automatically retrying every 10 seconds until the primary manager is ready).
+   - Secondary managers and workers run their join services, fetch the appropriate token from the Floating IP (`192.168.104.99`) via SSH, and join on port `2377` (automatically retrying every 10 seconds until the primary manager and VIP are ready).
 
 ## Configuration
 
 Before provisioning, customize the environment as needed:
 
 - **Network & Nodes ([`hostlist.sh`](./hostlist.sh)):** Update `IP_SUBNET`, `IP_GATEWAY`, `IP_FLOATING`, and the `hostlist` node entries.
+- **Guest Interface ([`generate-ignition.sh`](./generate-ignition.sh)):** Update `INTERFACE_NAME` (default: `eth0`) if your Flatcar VMs use a different network interface name.
 - **VM Resources & Bridge ([`start-vm.sh`](./start-vm.sh)):** Adjust `VCPU`, `MEMORY_MB`, `NETWORK_IFACE`, or disk size (`20G`).
+- **Keepalived ([`butane-config/butane-keepalived.yaml`](./butane-config/butane-keepalived.yaml)):** Change the default VRRP `auth_pass` (`keepalivedpassword`), `virtual_router_id` (`51`), or Keepalived sysext version (`v2.3.1`) as needed.
 - **User Passwords ([`butane-config/butane-common.yaml`](./butane-config/butane-common.yaml)):** Replace the default `password_hash` values for the `root` and `swarm` users. Generate a new SHA-512 hash with:
 
   ```bash
@@ -131,10 +137,10 @@ bash start-vm.sh --provision
 
 ### 4. Verify the Cluster
 
-Once the VMs finish booting and joining the Swarm, SSH into the primary manager and verify all nodes are active:
+Once the VMs finish booting and joining the Swarm, SSH into the Floating IP (or primary manager) and verify all nodes are active:
 
 ```bash
-ssh root@192.168.104.101 "docker node ls"
+ssh root@192.168.104.99 "docker node ls"
 ```
 
 Example output:
@@ -148,9 +154,16 @@ a76cq964d3bvodfmiwdwktdka     gpmswarmmanager3   Ready     Active         Reacha
 toebjbd3otynn0z5s631gs21r     gpmswarmworker2    Ready     Active                          28.4.0
 ```
 
-You can also inspect bootstrap service logs on any node with:
+Verify Keepalived and Floating IP assignment on a manager node:
 
 ```bash
+ssh root@192.168.104.101 "ip addr show eth0 && systemctl status keepalived"
+```
+
+You can also inspect Keepalived and Swarm bootstrap logs on any node with:
+
+```bash
+journalctl -u keepalived.service                 # On manager nodes
 journalctl -u docker-swarm-init.service          # On primary manager
 journalctl -u docker-swarm-join-manager.service  # On secondary managers
 journalctl -u docker-swarm-join.service          # On workers

@@ -17,7 +17,7 @@ systemd:
         RemainAfterExit=yes
         Restart=on-failure
         RestartSec=10
-        ExecStart=/bin/bash -c 'TOKEN=$(ssh -o StrictHostKeyChecking=no -i /root/.ssh/id_rsa root@###MANAGERIP### "cat /run/swarm-tokens/manager") && /usr/bin/docker swarm join --token "$TOKEN" --advertise-addr ###IP_ADDRESS### ###MANAGERIP###:2377'
+        ExecStart=/bin/bash -c 'TOKEN=$(ssh -o StrictHostKeyChecking=no -i /root/.ssh/id_rsa root@###FLOATINGIP### "cat /run/swarm-tokens/manager") && /usr/bin/docker swarm join --token "$TOKEN" --advertise-addr ###IP_ADDRESS### ###FLOATINGIP###:2377'
 
         [Install]
         WantedBy=multi-user.target

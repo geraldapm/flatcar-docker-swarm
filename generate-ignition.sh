@@ -18,6 +18,8 @@ BUTANE_STATIC_DIR=$CURRENT_DIR/butane-config
 BUTANE_GENERATED_DIR=$CURRENT_DIR/butane-generated
 IGNITION_DIR=$CURRENT_DIR/ignition
 
+INTERFACE_NAME=eth0
+
 if [[ $1 == "--init" ]];
 then
 # create the generated butane directory
@@ -57,6 +59,7 @@ for vm in ${vms[*]}; do
                 merge:
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-common.yaml \
+                        | sed "s+###INTERFACE###+$INTERFACE_NAME+g" \
                         | sed "s+###IP_GATEWAY###+$IP_GATEWAY+g" \
                         | sed "s+/###CIDR###+/$CIDR+g" \
                         | sed "s+###HOSTNAME###+$vm+g" \
@@ -66,8 +69,14 @@ for vm in ${vms[*]}; do
                     $(cat $BUTANE_AUTOGEN_DIR/butane-ssh.yaml \
                         | butane)
                 - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-keepalived.yaml \
+                        | sed "s+###INTERFACE###+$INTERFACE_NAME+g" \
+                        | sed "s+###FLOATINGIP###+$IP_FLOATING+g" \
+                        | sed "s+###KEEPALIVED_PRIORITY###+200+g" \
+                        | butane)
+                - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-swarm-init.yaml \
-                        | sed "s+###MANAGERIP###+$IP_RANGE_MANAGER1+g" \
+                        | sed "s+###FLOATINGIP###+$IP_FLOATING+g" \
                         | sed "s+###IP_ADDRESS###+$IP_ADDR+g" \
                         | butane)
 EOF
@@ -81,6 +90,7 @@ EOF
                 merge:
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-common.yaml \
+                        | sed "s+###INTERFACE###+$INTERFACE_NAME+g" \
                         | sed "s+###IP_GATEWAY###+$IP_GATEWAY+g" \
                         | sed "s+/###CIDR###+/$CIDR+g" \
                         | sed "s+###HOSTNAME###+$vm+g" \
@@ -90,8 +100,14 @@ EOF
                     $(cat $BUTANE_AUTOGEN_DIR/butane-ssh.yaml \
                         | butane)
                 - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-keepalived.yaml \
+                        | sed "s+###INTERFACE###+$INTERFACE_NAME+g" \
+                        | sed "s+###FLOATINGIP###+$IP_FLOATING+g" \
+                        | sed "s+###KEEPALIVED_PRIORITY###+100+g" \
+                        | butane)
+                - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-swarm-join-manager.yaml \
-                        | sed "s+###MANAGERIP###+$IP_RANGE_MANAGER1+g" \
+                        | sed "s+###FLOATINGIP###+$IP_FLOATING+g" \
                         | sed "s+###IP_ADDRESS###+$IP_ADDR+g" \
                         | butane)
 EOF
@@ -104,6 +120,7 @@ EOF
                 merge:
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-common.yaml \
+                        | sed "s+###INTERFACE###+$INTERFACE_NAME+g" \
                         | sed "s+###IP_GATEWAY###+$IP_GATEWAY+g" \
                         | sed "s+/###CIDR###+/$CIDR+g" \
                         | sed "s+###HOSTNAME###+$vm+g" \
@@ -114,7 +131,7 @@ EOF
                         | butane)
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-swarm-join-worker.yaml \
-                        | sed "s+###MANAGERIP###+$IP_RANGE_MANAGER1+g" \
+                        | sed "s+###FLOATINGIP###+$IP_FLOATING+g" \
                         | butane)
 EOF
     fi

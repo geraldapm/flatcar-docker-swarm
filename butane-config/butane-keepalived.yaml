@@ -1,0 +1,54 @@
+variant: flatcar
+version: 1.1.0
+storage:
+  files:
+    - path: /etc/keepalived/keepalived.conf
+      overwrite: true
+      mode: 0644
+      contents:
+        inline: |
+          vrrp_instance VI_1 {
+              state MASTER
+              interface ###INTERFACE###
+
+              virtual_router_id 51
+              priority ###KEEPALIVED_PRIORITY###
+              advert_int 1
+              authentication {
+                  auth_type PASS
+                  auth_pass keepalivedpassword
+              }
+              virtual_ipaddress {
+                  ###FLOATINGIP###
+              }
+          }
+    - path: /opt/extensions/keepalived/keepalived-v2.3.1-x86-64.raw
+      mode: 0644
+      contents:
+        source: https://extensions.flatcar.org/extensions/keepalived-v2.3.1-x86-64.raw
+    - path: /etc/sysupdate.keepalived.d/keepalived.conf
+      contents:
+        source: https://extensions.flatcar.org/extensions/keepalived.conf
+    - path: /etc/sysupdate.d/noop.conf
+      contents:
+        source: https://extensions.flatcar.org/extensions/noop.conf
+
+  links:
+    - target: /opt/extensions/keepalived/keepalived-v2.3.1-x86-64.raw
+      path: /etc/extensions/keepalived.raw
+      hard: false
+
+
+systemd:
+  units:
+    - name: systemd-sysupdate.timer
+      enabled: true
+    - name: systemd-sysupdate.service
+      dropins:
+        - name: keepalived.conf
+          contents: |
+            [Service]
+            ExecStartPre=/usr/bin/sh -c "readlink --canonicalize /etc/extensions/keepalived.raw > /tmp/keepalived"
+            ExecStartPre=/usr/lib/systemd/systemd-sysupdate -C keepalived update
+            ExecStartPost=/usr/bin/sh -c "readlink --canonicalize /etc/extensions/keepalived.raw > /tmp/keepalived-new"
+            ExecStartPost=/usr/bin/sh -c "if ! cmp --silent /tmp/keepalived /tmp/keepalived-new; then touch /run/reboot-required; fi"

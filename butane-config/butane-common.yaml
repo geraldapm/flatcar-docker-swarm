@@ -28,12 +28,12 @@ storage:
       contents:
         inline: |-
           ###HOSTNAME###
-    ### The default interface naming is eth0
-    - path: /etc/systemd/network/00-eth0.network
+    ### The default interface naming is ###INTERFACE###
+    - path: /etc/systemd/network/00-###INTERFACE###.network
       contents:
         inline: |
           [Match]
-          Name=eth0
+          Name=###INTERFACE###
 
           [Network]
           Address=###IP_ADDRESS###/###CIDR###
